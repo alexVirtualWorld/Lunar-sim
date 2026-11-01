@@ -663,6 +663,76 @@ const browse = new LunarBrowse(renderer, geo => {
 });
 
 browse.setExplorationManager(exploration);
+
+// Search the complete USGS/IAU catalog, independent of map label tier/filter.
+const placeSearchInput = document.querySelector('#browse-place-search');
+const placeSearchResults = document.querySelector('#browse-search-results');
+const placeSearchStatus = document.querySelector('#browse-search-status');
+let placeSearchCatalog = [];
+let placeSearchMatches = [];
+let placeSearchReady = false;
+const normalizePlaceSearch = value => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase();
+function renderPlaceSearch() {
+  const q = normalizePlaceSearch(placeSearchInput.value);
+  placeSearchResults.replaceChildren();
+  placeSearchMatches = [];
+  if (!q) {
+    placeSearchResults.hidden = true;
+    placeSearchStatus.textContent = '';
+    return;
+  }
+  if (!placeSearchReady) {
+    placeSearchResults.hidden = true;
+    placeSearchStatus.textContent = t('browse.searchLoading');
+    return;
+  }
+  const prefix = [], partial = [];
+  for (const feature of placeSearchCatalog) {
+    const name = normalizePlaceSearch(feature.name);
+    if (name.startsWith(q)) prefix.push(feature);
+    else if (name.includes(q)) partial.push(feature);
+  }
+  placeSearchMatches = [...prefix, ...partial].slice(0, 30);
+  placeSearchStatus.textContent = placeSearchMatches.length
+    ? t('browse.searchResults', { count: prefix.length + partial.length })
+    : t('browse.searchEmpty');
+  placeSearchResults.hidden = !placeSearchMatches.length;
+  placeSearchMatches.forEach(feature => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'browse-search-result';
+    const name = document.createElement('span');
+    name.textContent = feature.name;
+    const details = document.createElement('small');
+    details.textContent = feature.type + ' · ' +
+      Number(feature.lat).toFixed(2) + '°, ' + Number(feature.lon).toFixed(2) + '°';
+    button.append(name, details);
+    button.addEventListener('click', () => locateSearchFeature(feature));
+    placeSearchResults.appendChild(button);
+  });
+}
+function locateSearchFeature(feature) {
+  if (switching || !feature) return;
+  browse.hideFeaturePopup();
+  browse.focus(feature, 110);
+  browse.select({ lat: feature.lat, lon: feature.lon, feature });
+  placeSearchInput.value = feature.name;
+  placeSearchResults.hidden = true;
+  placeSearchStatus.textContent = t('browse.searchLocated');
+  placeSearchInput.blur();
+}
+placeSearchInput.addEventListener('input', renderPlaceSearch);
+placeSearchInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (placeSearchMatches.length) locateSearchFeature(placeSearchMatches[0]);
+  } else if (event.key === 'Escape') {
+    event.stopPropagation();
+    placeSearchResults.hidden = true;
+    placeSearchInput.blur();
+  }
+});
+window.addEventListener('lunar-language-changed', renderPlaceSearch);
 if (ui.mapPlacesMode) {
   ui.mapPlacesMode.value = browse.mapPlacesMode;
   ui.mapPlacesMode.addEventListener('change', event => {
@@ -973,6 +1043,8 @@ addEventListener('keydown', e => {
     return;
   }
 
+  if (e.target instanceof HTMLElement &&
+      (e.target.matches('input,textarea,select') || e.target.isContentEditable)) return;
   if (e.code === 'KeyB' || (e.code === 'Escape' && mode === 'browse')) {
     e.preventDefault();
     if (mode === 'drive') openBrowse();
@@ -1006,9 +1078,18 @@ runWhenIdle(() => {
   exploration.loadCatalog()
     .then(catalog => {
       browse.setNomenclatureCatalog(catalog);
+      placeSearchCatalog = (catalog?.features || []).filter(feature =>
+        typeof feature.name === 'string' && Number.isFinite(feature.lat) &&
+        Number.isFinite(feature.lon));
+      placeSearchReady = true;
+      renderPlaceSearch();
       updateExplorationUI();
     })
-    .catch(err => console.error('[USGS / IAU Gazetteer]', err));
+    .catch(err => {
+      console.error('[USGS / IAU Gazetteer]', err);
+      placeSearchReady = true;
+      renderPlaceSearch();
+    });
 }, 900);
 
 // Browse terrain stays at overview LODs; selecting a location does not warm driving DEM.

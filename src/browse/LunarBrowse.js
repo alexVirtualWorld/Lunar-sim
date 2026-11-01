@@ -10,6 +10,29 @@ const RADIUS = 100;
 // Continuous U coordinates are intentional: RepeatWrapping bridges ±180°.
 export function albedoUV(lat, lon) { return [(lon + 180) / 360, (lat + 90) / 180]; }
 export function overviewLod(distance) { return distance < 180 ? 2 : distance < 270 ? 1 : 0; }
+// Screen-space Local DEM narrows below distance 103. Reduce drag rotation
+// in proportion so terrain motion does not accelerate at maximum zoom.
+export function browseDragRotateSpeed(distance, mobile = false) {
+  const referenceGap = 310 - RADIUS;
+  const surfaceGap = Math.max(0, distance - RADIUS);
+  const normalizedGap = THREE.MathUtils.clamp(surfaceGap / referenceGap, 0, 1);
+  if (mobile) {
+    const oldMobileSpeed = THREE.MathUtils.clamp(Math.sqrt(normalizedGap), 0.12, 1.0);
+    if (distance >= 103) return oldMobileSpeed;
+    const zoomT = THREE.MathUtils.clamp((103 - distance) / (103 - 101.6), 0, 1);
+    const span = THREE.MathUtils.lerp(3.5, 0.8, zoomT);
+    return 0.12 * span / 3.5;
+  }
+  if (distance >= 110) return 1;
+  if (distance >= 103) {
+    const t = THREE.MathUtils.clamp((110 - distance) / 7, 0, 1);
+    const eased = t * t * (3 - 2 * t);
+    return THREE.MathUtils.lerp(1, 0.12, eased);
+  }
+  const zoomT = THREE.MathUtils.clamp((103 - distance) / (103 - 101.6), 0, 1);
+  return 0.12 * THREE.MathUtils.lerp(3.5, 0.8, zoomT) / 3.5;
+}
+
 export function localRefinementLod(distance, mobile = false) {
   if (distance >= 165) return -1;
   if (distance >= 138) return 3;
@@ -95,18 +118,27 @@ export class LunarBrowse {
     this.camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 2000);
     this.controls = new OrbitControls(this.camera, renderer.domElement);
     this.controls.enabled = false;
-    this.controls.minDistance = 103;
+    // Local DEM is a screen-space raster, so desktop can safely share
+    // the mobile's deeper 101.6 minimum orbit radius.
+    this.controls.minDistance = 101.6;
     this.controls.maxDistance = 650;
     this.controls.maxTargetRadius = 75;
     this.controls.enableDamping = false; // A click must match the globe actually displayed.
     this.mobileTouchControls = matchMedia?.('(pointer: coarse)').matches ?? false;
     if (this.mobileTouchControls) {
+      // OrbitControls applies touch pinch distance changes exponentially.
+      // Slower mobile-only dolly keeps intermediate place tiers observable.
+      this.controls.zoomSpeed = 0.55;
       this.controls.enablePan = false;
       this.controls.touches.ONE = THREE.TOUCH.ROTATE;
       // Two-finger gesture should zoom only. DOLLY_PAN + enablePan=false
       // keeps OrbitControls' dolly handling while suppressing both pan and rotate.
       this.controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
       this.controls.target.set(0, 0, 0);
+    } else {
+      // Smaller desktop wheel increments make it easier to stop at intermediate
+      // place-label tiers without changing the allowed zoom range.
+      this.controls.zoomSpeed = 0.4;
     }
     this.loader = new GlobalHeightTileLoader({ maxPackCache: 32, maxTileCache: 640 });
     this.onStatus = onStatus;
@@ -147,6 +179,15 @@ export class LunarBrowse {
     this.localRasterCanvas.style.imageRendering = 'auto';
     this.localRasterCtx = this.localRasterCanvas.getContext('2d', { alpha: false });
     document.body.appendChild(this.localRasterCanvas);
+    // Routes must live above the opaque Local DEM raster, not in the WebGL scene.
+    this.localRouteCanvas = document.createElement('canvas');
+    this.localRouteCanvas.style.cssText =
+      'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:3;display:none;';
+    this.localRouteCtx = this.localRouteCanvas.getContext('2d');
+    document.body.appendChild(this.localRouteCanvas);
+    this.routePoints = null;
+    this.routeVisible = false;
+    this.localRouteDrawKey = '';
     this.localRasterPending = null;
     this.localRasterKey = '';
     this.localRasterLastAt = 0;
@@ -228,6 +269,22 @@ export class LunarBrowse {
     this.roverMarker.visible = false;
     this.scene.add(this.roverMarker);
 
+    // Local DEM is a canvas drawn above WebGL. Mirror the rover location and
+    // heading in screen space, using the same raster projection as place labels.
+    this.roverRasterMarker = document.createElement('div');
+    this.roverRasterMarker.className = 'browse-rover-raster-marker';
+    this.roverRasterMarker.style.cssText =
+      'position:fixed;width:36px;height:36px;z-index:8;pointer-events:none;' +
+      'transform-origin:center center;filter:drop-shadow(0 1px 3px #001d19);';
+    this.roverRasterMarker.innerHTML =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="-18 -18 36 36" aria-hidden="true">' +
+      '<circle r="6.3" fill="#072923" stroke="#00110f" stroke-width="2.6"/>' +
+      '<circle r="4.7" fill="#7dffda" stroke="#f1fffa" stroke-width="0.9"/>' +
+      '<path d="M0 -16 L-6.5 -4.5 L0 -8 L6.5 -4.5 Z" fill="#7dffda" stroke="#00110f" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '</svg>';
+    this.roverRasterMarker.hidden = true;
+    document.body.appendChild(this.roverRasterMarker);
+
     this.roverHudSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.roverHudSvg.classList.add('browse-rover-link');
     this.roverHudLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
@@ -279,6 +336,7 @@ export class LunarBrowse {
     this.mapPlacesFilter = localStorage.getItem(MAP_PLACES_FILTER_KEY) || 'all';
     if (!['all','unexplored','inprogress','explored'].includes(this.mapPlacesFilter)) this.mapPlacesFilter = 'all';
     this.placeLabelElements = new Map();
+    this.mobilePlaceHitTargets = [];
     this.placeLabelStructureKey = '';
     this.placeLabelLayer = document.createElement('div');
     this.placeLabelLayer.className = 'browse-place-label-layer';
@@ -300,13 +358,39 @@ export class LunarBrowse {
       }
     });
     el.addEventListener('pointermove', e => {
-      if (click && click.id === e.pointerId && Math.hypot(e.clientX - click.x, e.clientY - click.y) > 5) click.moved = true;
+      const tapTolerance = this.mobileTouchControls ? 10 : 5;
+      if (click && click.id === e.pointerId &&
+          Math.hypot(e.clientX - click.x, e.clientY - click.y) > tapTolerance) click.moved = true;
     });
     el.addEventListener('pointerup', e => {
       pointers.delete(e.pointerId);
       const start = click;
       click = null;
       if (!this.active || this.busy || !start || start.id !== e.pointerId || start.moved) return;
+      // On touch devices, label DOM nodes must not steal a finger from
+      // OrbitControls. Resolve completed taps against screen-space POI targets.
+      if ((this.mobileTouchControls || this.localRasterMode) && this.mapPlacesMode !== 'off') {
+        let nearest = null;
+        let distance = Infinity;
+        for (const target of this.mobilePlaceHitTargets) {
+          const px = e.clientX, py = e.clientY;
+          const dx = px - target.x, dy = py - target.y;
+          const d = Math.hypot(dx, dy);
+          const labelHit = target.labelVisible && px >= target.left &&
+            px <= target.right && py >= target.top && py <= target.bottom;
+          if (labelHit && d < distance) {
+            nearest = target;
+            distance = d;
+          } else if (!nearest && d <= 22 && d < distance) {
+            nearest = target;
+            distance = d;
+          }
+        }
+        if (nearest) {
+          this.selectFeature(nearest.feature, e.clientX, e.clientY);
+          return;
+        }
+      }
       const rect = el.getBoundingClientRect();
       this.camera.updateMatrixWorld();
       this.scene.updateMatrixWorld(true);
@@ -338,9 +422,9 @@ export class LunarBrowse {
     this.providerBoundaries.visible = !!visible;
   }
 
-  focus(geo) {
+  focus(geo, distance = 310) {
     this.controls.target.set(0, 0, 0);
-    this.camera.position.copy(globePoint(geo.lat, geo.lon, 310));
+    this.camera.position.copy(globePoint(geo.lat, geo.lon, distance));
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(0, 0, 0);
     this.controls.update();
@@ -493,15 +577,78 @@ export class LunarBrowse {
     this.updatePlaceLabels(true);
   }
 
-  rebuildStableLabelElements(features, tier) {
-    const structureKey = tier + ':' + this.mapPlacesFilter;
+  // Rank places inside the actual viewport, not a globally truncated list.
+  // Shared by mobile and desktop Local DEM; desktop globe mode stays unchanged.
+  viewportLabelCandidates(tier, rect, budget) {
+    const candidates = this.visibleFeaturesForTier(tier);
+    const exploratory = [];
+    const general = [];
+    const worldToCamera = new THREE.Vector3();
+    const centerX = rect.left + rect.width * 0.5;
+    const centerY = rect.top + rect.height * 0.5;
+    const rasterView = this.localRasterMode ? this.localRasterView : null;
+
+    for (const feature of candidates) {
+      let x, y;
+      if (rasterView) {
+        let dLon = normalizeLon360(feature.lon) - rasterView.centerLon;
+        if (dLon > 180) dLon -= 360;
+        else if (dLon < -180) dLon += 360;
+        const nx = 0.5 + dLon / rasterView.lonSpan;
+        const ny = 0.5 - (feature.lat - rasterView.centerLat) / rasterView.latSpan;
+        if (nx < 0 || nx > 1 || ny < 0 || ny > 1) continue;
+        x = rect.left + nx * rect.width;
+        y = rect.top + ny * rect.height;
+      } else {
+        const world = globePoint(feature.lat, feature.lon, 101.35);
+        worldToCamera.copy(this.camera.position).sub(world);
+        if (world.dot(worldToCamera) <= 0) continue;
+        const projected = world.project(this.camera);
+        if (projected.z < -1 || projected.z > 1 ||
+            projected.x < -1 || projected.x > 1 ||
+            projected.y < -1 || projected.y > 1) continue;
+        x = rect.left + (projected.x * 0.5 + 0.5) * rect.width;
+        y = rect.top + (1 - (projected.y * 0.5 + 0.5)) * rect.height;
+      }
+
+      const dx = (x - centerX) / Math.max(1, rect.width * 0.5);
+      const dy = (y - centerY) / Math.max(1, rect.height * 0.5);
+      const centerScore = Math.max(0, 1 - Math.hypot(dx, dy) / 1.414) * 500;
+      const state = feature.explore
+        ? (this.exploration?.getFeatureState?.(feature) || 'unexplored')
+        : null;
+      const score = featurePriority(feature) + centerScore +
+        (state === 'inprogress' ? 800 : state === 'unexplored' ? 500 : 0);
+      const record = { feature, score };
+      if (feature.explore && state !== 'explored') exploratory.push(record);
+      else general.push(record);
+    }
+
+    exploratory.sort((a, b) => b.score - a.score);
+    general.sort((a, b) => b.score - a.score);
+    // Reserve space for active/unexplored POIs, but do not allow them to
+    // permanently crowd out familiar landmarks on small phone displays.
+    const exploreFirst = Math.ceil(budget * 0.6);
+    const pool = this.localRasterMode && rasterView ? Infinity : budget * 4;
+    return [
+      ...exploratory.slice(0, exploreFirst),
+      ...general.slice(0, pool === Infinity ? undefined : budget * 2),
+      ...exploratory.slice(exploreFirst, pool === Infinity ? undefined : exploreFirst + budget * 2)
+    ].slice(0, pool).map(({ feature }) => feature);
+  }
+
+  rebuildStableLabelElements(features, tier, structureKeyOverride = null) {
+    const structureKey = structureKeyOverride ?? (tier + ':' + this.mapPlacesFilter);
     if (structureKey === this.placeLabelStructureKey) return;
     this.placeLabelStructureKey = structureKey;
     this.placeLabelLayer.replaceChildren();
     this.placeLabelElements.clear();
 
     const budget = labelBudgetForTier(tier);
-    for (const feature of features.slice(0, Math.max(budget * 4, budget))) {
+    // In raster mode every on-screen POI needs a selectable dot, including
+    // names omitted by label collision avoidance.
+    const labelFeatures = this.localRasterMode ? features : features.slice(0, budget * 4);
+    for (const feature of labelFeatures) {
       const label = document.createElement('button');
       label.type = 'button';
       label.className = 'browse-place-label';
@@ -509,6 +656,11 @@ export class LunarBrowse {
       else if (feature.explore) label.classList.add('explorable');
       label.textContent = feature.name;
       label.hidden = true;
+      if (this.mobileTouchControls) {
+        // Let two-finger gestures start on top of text. Touch taps are
+        // resolved by canvas pointerup against mobilePlaceHitTargets.
+        label.style.pointerEvents = 'none';
+      }
 
       const dot = document.createElement('span');
       dot.className = 'browse-place-raster-dot';
@@ -539,6 +691,7 @@ export class LunarBrowse {
     this.lastPlaceLabelUpdate = now;
 
     const layer = this.placeLabelLayer;
+    this.mobilePlaceHitTargets = [];
     const tier = mapPlaceTier(this.camera.position.length());
     if (!this.active || tier < 0 || this.mapPlacesMode === 'off' || !this.nomenclatureCatalog) {
       for (const entry of this.placeLabelElements.values()) {
@@ -550,22 +703,30 @@ export class LunarBrowse {
     }
     layer.hidden = false;
 
-    const candidates = this.visibleFeaturesForTier(tier);
-    this.rebuildStableLabelElements(candidates, tier);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const budget = this.mobileTouchControls
+      ? Math.min(labelBudgetForTier(tier), Math.max(20, Math.floor(rect.width * rect.height / 5500)))
+      : labelBudgetForTier(tier);
+    const useViewportCandidates = this.mobileTouchControls || this.localRasterMode;
+    const candidates = useViewportCandidates
+      ? this.viewportLabelCandidates(tier, rect, budget)
+      : this.visibleFeaturesForTier(tier);
+    const viewportKey = useViewportCandidates
+      ? (tier + ':' + this.mapPlacesFilter + ':viewport:' + candidates.map(feature => feature.id).join(','))
+      : null;
+    this.rebuildStableLabelElements(candidates, tier, viewportKey);
 
     for (const entry of this.placeLabelElements.values()) {
       entry.label.hidden = true;
       if (entry.dot) entry.dot.hidden = true;
     }
 
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const budget = labelBudgetForTier(tier);
     const occupied = [];
     let shown = 0;
     const cameraToWorld = new THREE.Vector3();
 
     for (const feature of candidates) {
-      if (shown >= budget) break;
+      if (shown >= budget && !(this.localRasterMode && this.mapPlacesMode === 'all')) break;
       const entry = this.placeLabelElements.get(Number(feature.id));
       if (!entry) continue;
 
@@ -593,11 +754,44 @@ export class LunarBrowse {
         pointX = rect.left + (projected.x * 0.5 + 0.5) * rect.width;
         pointY = rect.top + (1 - (projected.y * 0.5 + 0.5)) * rect.height;
       }
-      const x = pointX + 9;
-      const y = pointY - 8;
       const width = Math.max(44, Math.min(180, feature.name.length * 7.1 + 10));
-      const box = { left:x-2, right:x+width, top:y-10, bottom:y+10 };
-      if (occupied.some(o => !(box.right < o.left || box.left > o.right || box.bottom < o.top || box.top > o.bottom))) continue;
+      const denseRaster = this.localRasterMode;
+      if (denseRaster && this.mapPlacesMode === 'all' && entry.dot) {
+        // Render selectable location anchors even when their names overlap.
+        entry.dot.style.left = (pointX - 3.5) + 'px';
+        entry.dot.style.top = (pointY - 3.5) + 'px';
+        entry.dot.hidden = false;
+      }
+
+      // In Local DEM try multiple placements around clustered POIs on all
+      // devices; preserve the desktop globe's original placement.
+      const offsets = denseRaster
+        ? [[9,-8],[-width-10,-8],[9,15],[-width-10,15],
+           [-width/2,-19],[-width/2,27],[18,-28],[-width-18,-28]]
+        : [[9,-8]];
+      let placement = null;
+      for (const [ox, oy] of offsets) {
+        const x = pointX + ox, y = pointY + oy;
+        const box = { left:x-2, right:x+width, top:y-10, bottom:y+10 };
+        if (denseRaster && (box.left < rect.left + 3 || box.right > rect.right - 3 ||
+            box.top < rect.top + 3 || box.bottom > rect.bottom - 3)) continue;
+        if (occupied.some(o => !(box.right < o.left || box.left > o.right || box.bottom < o.top || box.top > o.bottom))) continue;
+        placement = { x, y, box };
+        break;
+      }
+      const { x, y, box } = placement || {
+        x: pointX + 9, y: pointY - 8,
+        box: { left:pointX+7, right:pointX+9+width, top:pointY-18, bottom:pointY+2 }
+      };
+      const labelVisible = !!placement && shown < budget;
+      if ((this.mobileTouchControls || this.localRasterMode) &&
+          (labelVisible || (this.localRasterMode && this.mapPlacesMode === 'all'))) {
+        this.mobilePlaceHitTargets.push({
+          feature, x: pointX, y: pointY, labelVisible,
+          left: box.left, right: box.right, top: box.top, bottom: box.bottom
+        });
+      }
+      if (!labelVisible) continue;
       occupied.push(box);
 
       const label = entry.label;
@@ -680,6 +874,10 @@ export class LunarBrowse {
   }
 
   setRoute(route, visible = true) {
+    this.routePoints = Array.isArray(route) ? route : null;
+    this.routeVisible = !!visible;
+    this.localRouteDrawKey = '';
+    this.updateLocalRoute();
     if (this.routeLine) {
       this.routeLine.geometry.dispose();
       this.routeLine.material.dispose();
@@ -699,10 +897,75 @@ export class LunarBrowse {
     this.scene.add(this.routeLine);
   }
 
+  // The raster is north-up equirectangular: match the POI/rover projection.
+  // Work in screen-space so the route overlays Local DEM on both devices.
+  updateLocalRoute() {
+    const canvas = this.localRouteCanvas;
+    const enabled = this.active && this.localRasterMode && this.localRasterView &&
+      this.routeVisible && this.routePoints?.length >= 2;
+    canvas.style.display = enabled ? 'block' : 'none';
+    if (!enabled) return;
+
+    const view = this.localRasterView;
+    const rect = this.localRasterCanvas.getBoundingClientRect();
+    const width = rect.width, height = rect.height;
+    if (width <= 0 || height <= 0) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pixelW = Math.max(1, Math.round(width * dpr));
+    const pixelH = Math.max(1, Math.round(height * dpr));
+    const key = [this.localRasterKey, view.centerLat, view.centerLon,
+      view.latSpan, view.lonSpan, pixelW, pixelH].join(':');
+    if (key === this.localRouteDrawKey) return;
+    this.localRouteDrawKey = key;
+    if (canvas.width !== pixelW || canvas.height !== pixelH) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+    }
+    const ctx = this.localRouteCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.clip();
+    ctx.beginPath();
+    const points = this.routePoints;
+    let previous = null;
+    for (const point of points) {
+      if (!Number.isFinite(point?.lat) || !Number.isFinite(point?.lon)) {
+        previous = null;
+        continue;
+      }
+      let dLon = normalizeLon360(point.lon) - view.centerLon;
+      if (dLon > 180) dLon -= 360;
+      else if (dLon < -180) dLon += 360;
+      const x = width * (0.5 + dLon / view.lonSpan);
+      const y = height * (0.5 - (point.lat - view.centerLat) / view.latSpan);
+      if (previous) {
+        // Break at the wrapped longitude seam; do not draw a line across the map.
+        const discontinuity = Math.abs(dLon - previous.dLon) > 180;
+        const outside = (x < 0 && previous.x < 0) || (x > width && previous.x > width) ||
+          (y < 0 && previous.y < 0) || (y > height && previous.y > height);
+        if (!discontinuity && !outside) {
+          ctx.moveTo(previous.x, previous.y);
+          ctx.lineTo(x, y);
+        }
+      }
+      previous = { x, y, dLon };
+    }
+    ctx.strokeStyle = 'rgba(125,255,218,0.86)';
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.restore();
+  }
+
   setRoverState(state) {
     if (!state || !Number.isFinite(state.lat) || !Number.isFinite(state.lon)) {
       this.roverState = null;
       this.roverMarker.visible = false;
+      this.roverRasterMarker.hidden = true;
       this.roverHud.hidden = true;
       this.roverHudSvg.style.display = 'none';
       return;
@@ -745,25 +1008,60 @@ export class LunarBrowse {
   }
 
   updateRoverHud() {
-    if (!this.active || !this.roverState || !this.roverMarker.visible) {
+    this.roverRasterMarker.hidden = true;
+    if (!this.active || !this.roverState) {
       this.roverHud.hidden = true;
       this.roverHudSvg.style.display = 'none';
       return;
     }
 
-    const markerWorld = this.roverMarker.position.clone();
-    const frontFacing = markerWorld.dot(this.camera.position.clone().sub(markerWorld)) > 0;
-    if (!frontFacing) {
-      this.roverMarker.visible = false;
-      this.roverHud.hidden = true;
-      this.roverHudSvg.style.display = 'none';
-      return;
+    let x, y;
+    if (this.localRasterMode) {
+      const view = this.localRasterView;
+      if (!view) {
+        this.roverHud.hidden = true;
+        this.roverHudSvg.style.display = 'none';
+        return;
+      }
+      // Equirectangular viewport projection must match updatePlaceLabels().
+      let dLon = normalizeLon360(this.roverState.lon) - view.centerLon;
+      if (dLon > 180) dLon -= 360;
+      else if (dLon < -180) dLon += 360;
+      const nx = 0.5 + dLon / view.lonSpan;
+      const ny = 0.5 - (this.roverState.lat - view.centerLat) / view.latSpan;
+      if (nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+        this.roverHud.hidden = true;
+        this.roverHudSvg.style.display = 'none';
+        return;
+      }
+      const rect = this.localRasterCanvas.getBoundingClientRect();
+      x = rect.left + nx * rect.width;
+      y = rect.top + ny * rect.height;
+      const heading = ((this.roverState.headingDeg % 360) + 360) % 360;
+      this.roverRasterMarker.style.left = x + 'px';
+      this.roverRasterMarker.style.top = y + 'px';
+      this.roverRasterMarker.style.transform =
+        'translate(-50%, -50%) rotate(' + heading + 'deg)';
+      this.roverRasterMarker.hidden = false;
+    } else {
+      if (!this.roverMarker.visible) {
+        this.roverHud.hidden = true;
+        this.roverHudSvg.style.display = 'none';
+        return;
+      }
+      const markerWorld = this.roverMarker.position.clone();
+      const frontFacing = markerWorld.dot(this.camera.position.clone().sub(markerWorld)) > 0;
+      if (!frontFacing) {
+        this.roverMarker.visible = false;
+        this.roverHud.hidden = true;
+        this.roverHudSvg.style.display = 'none';
+        return;
+      }
+      const projected = markerWorld.project(this.camera);
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      x = rect.left + (projected.x * 0.5 + 0.5) * rect.width;
+      y = rect.top + (-projected.y * 0.5 + 0.5) * rect.height;
     }
-
-    const projected = markerWorld.clone().project(this.camera);
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const x = rect.left + (projected.x * 0.5 + 0.5) * rect.width;
-    const y = rect.top + (-projected.y * 0.5 + 0.5) * rect.height;
 
     const labelW = 210;
     const labelH = 68;
@@ -807,6 +1105,7 @@ export class LunarBrowse {
     this.controls.enabled = active && !this.busy;
     if (!active) {
       this.setLocalRasterMode(false);
+      this.roverRasterMarker.hidden = true;
       this.roverHud.hidden = true;
       this.roverHudSvg.style.display = 'none';
       this.hideFeaturePopup();
@@ -884,13 +1183,23 @@ export class LunarBrowse {
     if (distance >= 110) return 12;
     if (distance >= 106) return 8;
     if (distance >= 104) return 5;
-    return 3.5;
+    // Both desktop and mobile retain the old appearance at distance 103
+    // and gain continuous additional raster magnification below it.
+    if (distance >= 103) return 3.5;
+    // Smoothly narrow the Local DEM geographic window: 3.5° -> 0.8°.
+    // All POIs and rover markers share this window's projection.
+    const t = THREE.MathUtils.clamp((103 - distance) / (103 - 101.6), 0, 1);
+    return THREE.MathUtils.lerp(3.5, 0.8, t);
   }
 
   setLocalRasterMode(enabled) {
     if (this.localRasterMode === enabled) return;
     this.localRasterMode = enabled;
     this.localRasterCanvas.style.display = enabled ? 'block' : 'none';
+    if (!enabled) {
+      this.localRouteCanvas.style.display = 'none';
+      this.roverRasterMarker.hidden = true;
+    }
     this.localRasterKey = '';
     if (!enabled) this.localRasterView = null;
     this.status();
@@ -1007,6 +1316,8 @@ export class LunarBrowse {
         lonSpan: prep.lonSpan
       };
       this.localRasterKey = centerKey;
+      this.localRouteDrawKey = '';
+      this.updateLocalRoute();
       this.localRasterLastAt = performance.now();
       this.imageStatus = 'Local DEM raster · LOD' + prep.lod + ' · ' + prep.tileCount + ' tiles';
       this.status();
@@ -1194,20 +1505,15 @@ export class LunarBrowse {
   }
 
   render(renderer) {
-    if (this.mobileTouchControls) {
-      // Keep the current whole-globe feel when zoomed out, but progressively
-      // reduce one-finger rotation as the camera approaches the lunar surface.
-      // Screen-space motion grows dramatically near the surface even when the
-      // angular OrbitControls delta is unchanged.
-      const distance = this.camera.position.length();
-      const referenceGap = 310 - RADIUS;
-      const surfaceGap = Math.max(0, distance - RADIUS);
-      const normalizedGap = THREE.MathUtils.clamp(surfaceGap / referenceGap, 0, 1);
-      this.controls.rotateSpeed = THREE.MathUtils.clamp(Math.sqrt(normalizedGap), 0.12, 1.0);
-    }
+    // Keep familiar far-view interactions; slow both pointer types near the
+    // surface and scale drag speed with the Local DEM geographic span.
+    this.controls.rotateSpeed = browseDragRotateSpeed(
+      this.camera.position.length(), this.mobileTouchControls
+    );
     this.controls.update();
-    if (this.camera.position.length() < RADIUS + 3) {
-      this.camera.position.setLength(RADIUS + 3);
+    const minimumBrowseDistance = 101.6;
+    if (this.camera.position.length() < minimumBrowseDistance) {
+      this.camera.position.setLength(minimumBrowseDistance);
       this.camera.lookAt(this.controls.target);
     }
     const browseDistance = this.camera.position.length();
@@ -1267,6 +1573,7 @@ export class LunarBrowse {
       this.roverMarker.visible = roverPoint.dot(this.camera.position.clone().sub(roverPoint)) > 0;
     }
     this.updateRoverHud();
+    this.updateLocalRoute();
     renderer.render(this.scene, this.camera);
   }
 
