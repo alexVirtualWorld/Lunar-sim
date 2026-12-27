@@ -125,7 +125,7 @@ The configured server must run the project's Socket.IO backend and permit connec
 
 For GitHub Pages, deploy the generated `dist/` directory rather than serving the repository source root directly.
 
-## Quick start
+- Lunar Expeditions: saved free-roam routes, survey checkpoints, solo time trials, and expedition reports`r`n`r`n## Quick start
 
 ### Requirements
 
@@ -427,4 +427,3 @@ In particular, do not commit generated `blocks/`, `polar/`, source-cache files, 
 Project source code is released under the [MIT License](LICENSE).
 
 That license applies to this repository's project code. It does **not** relicense NASA/USGS/IAU datasets, HYG data, imagery, or other third-party scientific/data assets. The included rover model is a project-created Hunyuan-generated asset; see [DATA_SOURCES.md](DATA_SOURCES.md) for provenance notes.
-

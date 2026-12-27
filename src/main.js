@@ -11,6 +11,12 @@ import { Multiplayer } from './network/Multiplayer.js';
 import { RoverMiniMap } from './ui/RoverMiniMap.js';
 import { LunarCelestialSystem, computeLunarNightLighting } from './astronomy/LunarCelestialSystem.js';
 import { ExplorationManager } from './exploration/ExplorationManager.js';
+import { ExpeditionEditor } from './expeditions/ExpeditionEditor.js';
+import { ExpeditionRace } from './expeditions/ExpeditionRace.js';
+import { ExpeditionRaceUI } from './expeditions/ExpeditionRaceUI.js';
+import { ExpeditionCheckpointGuidance } from './expeditions/ExpeditionCheckpointGuidance.js';
+import { FreeExpeditionManager } from './expeditions/FreeExpeditionManager.js';
+import { FreeExpeditionUI } from './expeditions/FreeExpeditionUI.js';
 import { initLanguage, setLanguage, populateLanguageSelect, t, applyI18n } from './i18n.js';
 import { initSkinSystem } from './ui/skins.js';
 
@@ -152,6 +158,7 @@ const exploration = new ExplorationManager({
   onSaveChange: () => cloudSave?.scheduleSync(),
   onChange: (_manager, event) => {
     updateExplorationUI();
+    if (typeof refreshWaypointUI === 'function') refreshWaypointUI();
     if (event?.type === 'feature_activated') {
       if (ui.siteName && event.feature?.name) ui.siteName.textContent = event.feature.name;
       return;
@@ -188,6 +195,7 @@ async function initCloudSave() {
       applyMergedSnapshot: snapshot => {
         exploration.applyCloudSnapshot(snapshot);
         syncBrowseRoute();
+        refreshWaypointUI();
         updateExplorationUI();
       },
       onStateChange: state => {
@@ -663,7 +671,263 @@ const browse = new LunarBrowse(renderer, geo => {
 });
 
 browse.setExplorationManager(exploration);
+const waypointAddButton = document.querySelector('#waypoint-add-mode');
+const waypointClearButton = document.querySelector('#waypoint-clear-target');
+const waypointTotal = document.querySelector('#waypoint-total');
+const waypointActiveCard = document.querySelector('#waypoint-active-details');
+const waypointActiveEmpty = document.querySelector('#waypoint-active-empty');
+const waypointActiveName = document.querySelector('#waypoint-active-name');
+const waypointActiveFavorite = document.querySelector('#waypoint-active-favorite');
+const waypointActiveCoords = document.querySelector('#waypoint-active-coords');
+const waypointManageButton = document.querySelector('#waypoint-manage-open');
+const waypointDrawer = document.querySelector('#waypoint-drawer');
+const waypointDrawerBackdrop = document.querySelector('#waypoint-drawer-backdrop');
+const waypointDrawerClose = document.querySelector('#waypoint-manage-close');
+const waypointFilterQuery = document.querySelector('#waypoint-filter-query');
+const waypointFilterCount = document.querySelector('#waypoint-filter-count');
+const waypointFilterAll = document.querySelector('#waypoint-filter-all');
+const waypointFilterFavorites = document.querySelector('#waypoint-filter-favorites');
+const waypointList = document.querySelector('#waypoint-list');
+const waypointManagerStatus = document.querySelector('#waypoint-manager-status');
+const waypointStatus = document.querySelector('#waypoint-status');
+let waypointAdding = false;
+let waypointFilter = 'all';
+let waypointDrawerOpen = false;
+let waypointReturnFocus = null;
 
+function setWaypointDrawer(open) {
+  waypointDrawerOpen = !!open && mode === 'browse';
+  waypointDrawer.hidden = !waypointDrawerOpen;
+  waypointDrawerBackdrop.hidden = !waypointDrawerOpen;
+  if (waypointDrawerOpen) {
+    waypointReturnFocus = document.activeElement;
+    waypointFilterQuery.value = '';
+    refreshWaypointUI();
+    waypointFilterQuery.focus();
+  } else {
+    if (waypointReturnFocus instanceof HTMLElement && waypointReturnFocus.isConnected) {
+      waypointReturnFocus.focus();
+    }
+    waypointReturnFocus = null;
+  }
+}
+function setWaypointFilter(value) {
+  waypointFilter = value === 'favorites' ? 'favorites' : 'all';
+  waypointFilterAll.classList.toggle('is-selected', waypointFilter === 'all');
+  waypointFilterFavorites.classList.toggle('is-selected', waypointFilter === 'favorites');
+  waypointFilterAll.setAttribute('aria-pressed', String(waypointFilter === 'all'));
+  waypointFilterFavorites.setAttribute('aria-pressed', String(waypointFilter === 'favorites'));
+  refreshWaypointUI();
+}
+function refreshWaypointUI() {
+  if (!waypointList) return;
+  const items = exploration.waypoints;
+  const active = exploration.activeWaypoint;
+  const favorites = items.filter(w => w.favorite).length;
+  waypointTotal.textContent = t('waypoint.count', { count: items.length });
+  waypointActiveCard.hidden = !active;
+  waypointActiveEmpty.hidden = !!active;
+  if (active) {
+    waypointActiveName.textContent = active.name;
+    waypointActiveCoords.textContent = formatLatLon(active.lat, active.lon);
+    waypointActiveFavorite.textContent = active.favorite ? '★' : '';
+  }
+  waypointAddButton.classList.toggle('active', waypointAdding);
+  waypointAddButton.setAttribute('aria-pressed', String(waypointAdding));
+  waypointClearButton.disabled = !active;
+  waypointList.replaceChildren();
+  const query = waypointFilterQuery.value.normalize('NFKC').trim().toLocaleLowerCase();
+  const filtered = items.filter(w =>
+    (waypointFilter === 'all' || w.favorite) &&
+    (!query || w.name.normalize('NFKC').toLocaleLowerCase().includes(query))
+  ).sort((a, b) => Number(!!b.favorite) - Number(!!a.favorite) || b.updatedAt - a.updatedAt);
+  waypointFilterCount.textContent = t('waypoint.resultCount', { count: filtered.length });
+  waypointFilterFavorites.textContent = t('waypoint.favorites') + ' (' + favorites + ')';
+  waypointFilterAll.textContent = t('waypoint.all') + ' (' + items.length + ')';
+  for (const wp of filtered) {
+    const row = document.createElement('div');
+    row.className = 'waypoint-manager-row' + (active?.id === wp.id ? ' current' : '');
+    const favorite = document.createElement('button');
+    favorite.type = 'button';
+    favorite.className = 'waypoint-favorite';
+    favorite.textContent = wp.favorite ? '★' : '☆';
+    favorite.title = t(wp.favorite ? 'waypoint.unfavorite' : 'waypoint.favorite');
+    favorite.setAttribute('aria-label', favorite.title);
+    favorite.setAttribute('aria-pressed', String(!!wp.favorite));
+    favorite.addEventListener('click', () => exploration.setWaypointFavorite(wp.id, !wp.favorite));
+
+    const content = document.createElement('div');
+    content.className = 'waypoint-manager-info';
+    const label = document.createElement('span');
+    label.className = 'waypoint-manager-name';
+    label.textContent = wp.name;
+    const coords = document.createElement('span');
+    coords.className = 'waypoint-manager-coords';
+    coords.textContent = formatLatLon(wp.lat, wp.lon);
+    content.append(label, coords);
+    if (active?.id === wp.id) {
+      const activeTag = document.createElement('div');
+      activeTag.className = 'waypoint-manager-active';
+      activeTag.textContent = t('waypoint.navigating');
+      content.appendChild(activeTag);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'waypoint-manager-actions';
+    const view = document.createElement('button');
+    view.textContent = t('waypoint.view');
+    view.addEventListener('click', () => {
+      browse.focus(wp, 110);
+      browse.select({ lat: wp.lat, lon: wp.lon });
+      setWaypointDrawer(false);
+    });
+    const navigate = document.createElement('button');
+    navigate.textContent = t('waypoint.go');
+    navigate.disabled = active?.id === wp.id;
+    navigate.addEventListener('click', () => {
+      exploration.activateWaypoint(wp.id);
+      browse.focus(wp, 110);
+      waypointStatus.textContent = wp.name;
+      setWaypointDrawer(false);
+    });
+    const rename = document.createElement('button');
+    rename.textContent = t('waypoint.rename');
+    rename.addEventListener('click', () => {
+      const name = prompt(t('waypoint.renamePrompt'), wp.name);
+      if (name?.trim()) exploration.renameWaypoint(wp.id, name);
+    });
+    const del = document.createElement('button');
+    del.textContent = t('waypoint.delete');
+    del.addEventListener('click', () => {
+      if (confirm(t('waypoint.deleteConfirm'))) exploration.deleteWaypoint(wp.id);
+    });
+    actions.append(view, navigate, rename, del);
+    content.appendChild(actions);
+    row.append(favorite, content);
+    waypointList.appendChild(row);
+  }
+  waypointManagerStatus.textContent = !items.length
+    ? t('waypoint.empty')
+    : !filtered.length ? t('waypoint.noMatches') : '';
+}
+browse.setWaypointManager(exploration,
+  id => {
+    exploration.activateWaypoint(id);
+    refreshWaypointUI();
+  },
+  geo => {
+    const wp = exploration.addWaypoint(geo.lat, geo.lon);
+    if (!wp) { waypointStatus.textContent = t('waypoint.limit'); return; }
+    waypointAdding = false;
+    browse.setWaypointMode(false);
+    waypointStatus.textContent = wp.name;
+    refreshWaypointUI();
+  });
+waypointAddButton.addEventListener('click', () => {
+  if (expeditionEditor.picking) expeditionEditor.close();
+  waypointAdding = !waypointAdding;
+  browse.setWaypointMode(waypointAdding);
+  refreshWaypointUI();
+  waypointStatus.textContent = waypointAdding ? t('waypoint.tip') : '';
+});
+waypointManageButton.addEventListener('click', () => setWaypointDrawer(true));
+waypointDrawerClose.addEventListener('click', () => setWaypointDrawer(false));
+waypointDrawerBackdrop.addEventListener('click', () => setWaypointDrawer(false));
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && waypointDrawerOpen) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setWaypointDrawer(false);
+  }
+}, true);
+waypointFilterQuery.addEventListener('input', refreshWaypointUI);
+waypointFilterAll.addEventListener('click', () => setWaypointFilter('all'));
+waypointFilterFavorites.addEventListener('click', () => setWaypointFilter('favorites'));
+waypointClearButton.addEventListener('click', () => exploration.activateWaypoint(null));
+window.addEventListener('lunar-language-changed', refreshWaypointUI);
+refreshWaypointUI();
+
+const expeditionRace = new ExpeditionRace();
+const freeExpedition = new FreeExpeditionManager();
+let activeExpeditionMode = freeExpedition.state ? 'free' : 'none';
+const expeditionRaceUI = new ExpeditionRaceUI({
+  race: expeditionRace,
+  getPosition: () => driveReady && terrain.manifest ? terrain.geoAt(rover.east, rover.north) : null
+});
+const checkpointGuidance = new ExpeditionCheckpointGuidance({
+  scene, camera, terrain, rover, floatingOrigin,
+  race: expeditionRace, raceUI: expeditionRaceUI, freeExpedition
+});
+const freeExpeditionUI = new FreeExpeditionUI({
+  manager: freeExpedition,
+  getGeo: () => driveReady && terrain.manifest ? terrain.geoAt(rover.east, rover.north) : null,
+  getSpeed: () => rover.speed,
+  getTerrain: () => terrain,
+  getRoverPosition: () => ({east:rover.east,north:rover.north}),
+  onStateChange: () => {
+    browse.setExpeditionRoute(freeExpedition.route);
+  },
+  guidance: checkpointGuidance
+});
+const expeditionEditor = new ExpeditionEditor({
+  browse, exploration, getCatalog: () => browse.nomenclatureCatalog,
+  onFreeExpedition: route => {
+    if (switching) return;
+    try {
+      if (freeExpedition.state && freeExpedition.phase !== 'completed' &&
+          freeExpedition.state.route.id !== route.id &&
+          !confirm('开始新的自由远征将取代当前未完成的远征。继续？')) return;
+      if (expeditionRace.phase === 'running' || expeditionRace.phase === 'countdown')
+        expeditionRace.abort('已切换至自由远征');
+      expeditionRace.phase = 'idle';
+      activeExpeditionMode = 'free';
+      if (!freeExpedition.state || freeExpedition.state.route.id !== route.id ||
+          freeExpedition.phase === 'completed') freeExpedition.start(route);
+      browse.setExpeditionRoute(route);
+      const location = freeExpedition.state.lastPosition || route.points[0];
+      browse.select({lat:location.lat,lon:location.lon});
+      browse.focus(location,110);
+      expeditionEditor.close();
+      browseMessage.textContent = '自由远征已准备：从所选坐标驾驶，进入驾驶模式后点击继续远征';
+      freeExpeditionUI.resetForRoute();
+    } catch (error) { expeditionEditor.status(error.message); }
+  },
+  onFreeReport: route => {
+    const report = freeExpedition.reports.filter(r=>r.routeId===route.id).at(-1)||null;
+    freeExpeditionUI.showReport(report);
+  },
+  onResults: route => {
+    try {
+      expeditionRace.prepare(route);
+      expeditionRaceUI.showResults(null);
+    } catch(error) { expeditionEditor.status(error.message); }
+  },
+  onTimeTrial: route => {
+    if (switching) return;
+    try {
+      if (freeExpedition.isActive) freeExpedition.pause();
+      activeExpeditionMode = 'race';
+      expeditionRace.prepare(route);
+      expeditionRaceUI.resetDismissed();
+      browse.setExpeditionRoute(route);
+      browse.select({ lat: route.points[0].lat, lon: route.points[0].lon });
+      browse.focus(route.points[0], 110);
+      expeditionEditor.close();
+      browseMessage.textContent = '计时挑战已准备：点击 DRIVE FROM HERE 在起点驾驶，进入驾驶后点击开始挑战';
+    } catch (error) {
+      expeditionEditor.status(error.message);
+    }
+  }
+});
+browse.setExpeditionPickHandler(geo => expeditionEditor.consumeMapClick(geo));
+document.querySelector('#expedition-open').addEventListener('click', () => {
+  if (waypointDrawerOpen) setWaypointDrawer(false);
+  if (waypointAdding) {
+    waypointAdding = false;
+    browse.setWaypointMode(false);
+    refreshWaypointUI();
+  }
+  expeditionEditor.open();
+});
 // Search the complete USGS/IAU catalog, independent of map label tier/filter.
 const placeSearchInput = document.querySelector('#browse-place-search');
 const placeSearchResults = document.querySelector('#browse-search-results');
@@ -880,7 +1144,17 @@ applyDebugHudState();
 function setMode(next) {
   if (next === 'drive' && !driveReady) return;
   if (photoMode?.active) photoMode.exit();
+  if (next !== 'browse' && waypointDrawerOpen) setWaypointDrawer(false);
+  if (next !== 'browse' && expeditionEditor.opened) expeditionEditor.close();
+  if (next !== 'drive' && freeExpedition.isActive) freeExpeditionUI.pause();
+  if (next !== 'drive' && (expeditionRace.phase === 'running' || expeditionRace.phase === 'countdown')) {
+    expeditionRace.abort('切换离开驾驶模式，挑战中止');
+  }
   mode = next;
+  expeditionRaceUI.setVisible(next === 'drive' && activeExpeditionMode === 'race' && expeditionRace.phase !== 'idle');
+  freeExpeditionUI.setVisible(next === 'drive' && activeExpeditionMode === 'free' && freeExpedition.phase !== 'idle');
+  checkpointGuidance.setVisible(next === 'drive' && (
+    activeExpeditionMode === 'race' ? expeditionRace.phase !== 'idle' : freeExpedition.phase !== 'idle'));
   rover.clearInputs?.();
   clearMobileDriveButtons();
   setMobilePanelsOpen(false);
@@ -1104,6 +1378,8 @@ miniMap = new RoverMiniMap({
   rover,
   multiplayer,
   exploration,
+  expeditionRace,
+  freeExpedition,
   root: document.querySelector('#minimap')
 });
 
@@ -1152,6 +1428,10 @@ function loop() {
   const dt = Math.min(0.033, clock.getDelta());
   const simDt = photoMode?.active ? photoMode.simulationDelta(dt) : dt;
 
+  if (photoMode?.active && freeExpedition.isActive) freeExpeditionUI.pause();
+  if (photoMode?.active && (expeditionRace.phase === 'running' || expeditionRace.phase === 'countdown')) {
+    expeditionRace.abort('摄影模式不参与计时挑战');
+  }
   if (mode === 'drive' && !switching && driveReady && terrain.manifest) {
     terrain.update(rover.east, rover.north);
     if (simDt > 0) rover.update(simDt);
@@ -1189,8 +1469,18 @@ function loop() {
       }
       if (celestial.playing) syncCelestialTimeInput();
       if (simDt > 0) exploration.update(geo);
+      const raceEvents = expeditionRace.tick(geo, performance.now(), simDt > 0 && !photoMode?.active);
+      checkpointGuidance.onRaceEvents(raceEvents);
+      if (raceEvents.some(event => event.type === 'finished')) {
+        expeditionRaceUI.render();
+        expeditionRaceUI.showResults(expeditionRace.lastResult);
+      }
       updateExplorationUI();
     }
+    expeditionRaceUI.render();
+    if (activeExpeditionMode === 'free') freeExpeditionUI.update(simDt, simDt > 0 && !photoMode?.active);
+    freeExpeditionUI.render();
+    checkpointGuidance.update(performance.now());
     ui.altitude.textContent = t('hud.elev', { value: Math.round(rover.elevation) });
     ui.speed.textContent = Math.round(Math.abs(rover.speed) * 3.6);
     ui.surface.textContent = terrain.sampleLocalHeight(rover.east, rover.north) == null
