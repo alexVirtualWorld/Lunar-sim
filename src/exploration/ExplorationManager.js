@@ -48,11 +48,36 @@ function defaultSave() {
     completedFeatures: [],
     unlockedObelisks: [],
     completionDates: {},
+    waypoints: [],
+    activeWaypointId: null,
+    activeWaypointUpdatedAt: 0,
     settings: {
       showRoute: true,
       showObelisks: true
     }
   };
+}
+
+export function sanitizeWaypoints(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter(w => w && typeof w.id === 'string' && w.id.length < 100 &&
+    Number.isFinite(w.lat) && Math.abs(w.lat) <= 90 && Number.isFinite(w.lon) &&
+    Number.isFinite(w.updatedAt))
+    .map(w => ({
+      id: w.id, name: String(w.name || 'Waypoint').slice(0, 80),
+      lat: w.lat, lon: ((w.lon % 360) + 360) % 360,
+      updatedAt: w.updatedAt, deleted: !!w.deleted, favorite: !!w.favorite
+    })).slice(-200);
+}
+
+export function mergeWaypoints(a, b) {
+  const byId = new Map();
+  for (const wp of [...sanitizeWaypoints(a), ...sanitizeWaypoints(b)]) {
+    const prev = byId.get(wp.id);
+    if (!prev || wp.updatedAt > prev.updatedAt ||
+      (wp.updatedAt === prev.updatedAt && wp.deleted)) byId.set(wp.id, wp);
+  }
+  return [...byId.values()].sort((x, y) => x.updatedAt - y.updatedAt).slice(-200);
 }
 
 export class ExplorationManager {
@@ -76,6 +101,9 @@ export class ExplorationManager {
     this.lastAutoActivateCheckAt = -Infinity;
 
     this.save = this.loadSave();
+    this.save.waypoints = sanitizeWaypoints(this.save.waypoints);
+    this.save.activeWaypointId ||= null;
+    this.save.activeWaypointUpdatedAt ||= 0;
     this.discovered = new Set(this.save.discoveredPOIs || []);
     this.startedFeatures = new Set();
     for (const poiId of this.discovered) {
@@ -361,6 +389,9 @@ export class ExplorationManager {
       completedFeatures: [...this.completed],
       unlockedObelisks: [...this.unlocked],
       completionDates: { ...(this.save.completionDates || {}) },
+      waypoints: sanitizeWaypoints(this.save.waypoints),
+      activeWaypointId: this.save.activeWaypointId || null,
+      activeWaypointUpdatedAt: Number(this.save.activeWaypointUpdatedAt || 0),
       settings: { ...this.settings }
     };
   }
@@ -374,10 +405,14 @@ export class ExplorationManager {
       version: 2,
       routeGeneration: Number(snapshot.routeGeneration || 0),
       routes: Array.isArray(snapshot.routes) ? snapshot.routes.slice(-MAX_ROUTE_POINTS) : [],
+      waypoints: sanitizeWaypoints(snapshot.waypoints),
+      activeWaypointId: snapshot.activeWaypointId || null,
+      activeWaypointUpdatedAt: Number(snapshot.activeWaypointUpdatedAt || 0),
       settings: { ...defaultSave().settings, ...(snapshot.settings || {}) }
     };
 
     this.save = next;
+    if (!this.waypoints.some(w => w.id === this.save.activeWaypointId)) this.save.activeWaypointId = null;
     this.discovered = new Set(next.discoveredPOIs || []);
     this.completed = new Set(next.completedFeatures || []);
     this.unlocked = new Set(next.unlockedObelisks || []);
@@ -395,6 +430,61 @@ export class ExplorationManager {
     this.updateObelisk();
     this.notify();
     return true;
+  }
+
+  get waypoints() { return this.save.waypoints.filter(w => !w.deleted); }
+  get activeWaypoint() {
+    return this.waypoints.find(w => w.id === this.save.activeWaypointId) || null;
+  }
+  addWaypoint(lat, lon) {
+    if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon)) return null;
+    if (this.waypoints.length >= 50) return null;
+    const id = 'wp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+    const wp = { id, name: 'Waypoint ' + String(this.waypoints.length + 1).padStart(2, '0'),
+      lat, lon: ((lon % 360) + 360) % 360, updatedAt: Date.now(), deleted: false, favorite: false };
+    this.save.waypoints.push(wp);
+    this.save.activeWaypointId = id;
+    this.save.activeWaypointUpdatedAt = wp.updatedAt;
+    this.persist(true);
+    this.notify();
+    return wp;
+  }
+  renameWaypoint(id, name) {
+    const wp = this.save.waypoints.find(w => w.id === id && !w.deleted);
+    if (!wp || !String(name).trim()) return;
+    wp.name = String(name).trim().slice(0, 80);
+    wp.updatedAt = Math.max(Date.now(), wp.updatedAt + 1);
+    this.persist(true);
+    this.notify();
+  }
+  setWaypointFavorite(id, favorite) {
+    const wp = this.save.waypoints.find(w => w.id === id && !w.deleted);
+    if (!wp) return;
+    const value = !!favorite;
+    if (!!wp.favorite === value) return;
+    wp.favorite = value;
+    wp.updatedAt = Math.max(Date.now(), wp.updatedAt + 1);
+    this.persist(true);
+    this.notify();
+  }
+  deleteWaypoint(id) {
+    const wp = this.save.waypoints.find(w => w.id === id && !w.deleted);
+    if (!wp) return;
+    wp.deleted = true;
+    wp.updatedAt = Math.max(Date.now(), wp.updatedAt + 1);
+    if (this.save.activeWaypointId === id) {
+      this.save.activeWaypointId = null;
+      this.save.activeWaypointUpdatedAt = wp.updatedAt;
+    }
+    this.persist(true);
+    this.notify();
+  }
+  activateWaypoint(id) {
+    if (id !== null && !this.waypoints.some(w => w.id === id)) return;
+    this.save.activeWaypointId = id;
+    this.save.activeWaypointUpdatedAt = Math.max(Date.now(), Number(this.save.activeWaypointUpdatedAt || 0) + 1);
+    this.persist(true);
+    this.notify();
   }
 
   setShowRoute(value) {

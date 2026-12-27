@@ -7,6 +7,7 @@ import {
   onAuthStateChanged,
   setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut
 } from 'firebase/auth';
 import {
@@ -130,14 +131,21 @@ export class CloudSaveManager {
     provider.setCustomParameters({ prompt: 'select_account' });
     this.emit({ status: 'signing_in', error: null });
 
+    const useRedirect = globalThis.matchMedia?.('(pointer: coarse)').matches || innerWidth < 700;
     try {
-      // Use popup on desktop and mobile. Redirect auth can fail to restore
-      // Firebase state in Safari because of cross-site storage restrictions.
+      if (useRedirect) {
+        await signInWithRedirect(this.auth, provider);
+        return true;
+      }
       const result = await signInWithPopup(this.auth, provider);
       this.user = result.user;
       this.emit({ status: 'signed_in', error: null });
       return true;
     } catch (error) {
+      if (error?.code === 'auth/popup-blocked') {
+        await signInWithRedirect(this.auth, provider);
+        return true;
+      }
       if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
         this.emit({ status: this.user ? 'signed_in' : 'signed_out', error: null });
         return false;
@@ -241,8 +249,25 @@ export class CloudSaveManager {
       completedFeatures: Array.isArray(meta.completedFeatures) ? meta.completedFeatures : [],
       unlockedObelisks: Array.isArray(meta.unlockedObelisks) ? meta.unlockedObelisks : [],
       completionDates: meta.completionDates || {},
+      waypoints: meta.waypoints || [],
+      activeWaypointId: meta.activeWaypointId || null,
+      activeWaypointUpdatedAt: Number(meta.activeWaypointUpdatedAt || 0),
       settings: meta.settings || {}
     };
+  }
+
+  mergeWaypointStates(local, cloud) {
+    const items = new Map();
+    for (const w of [...(cloud.waypoints || []), ...(local.waypoints || [])]) {
+      if (!w || typeof w.id !== 'string' || !Number.isFinite(w.updatedAt)) continue;
+      const previous = items.get(w.id);
+      if (!previous || w.updatedAt > previous.updatedAt ||
+        (w.updatedAt === previous.updatedAt && !!w.deleted)) items.set(w.id, w);
+    }
+    const waypoints = [...items.values()].sort((a,b) => a.updatedAt-b.updatedAt).slice(-200);
+    const latest = Number(local.activeWaypointUpdatedAt || 0) >= Number(cloud.activeWaypointUpdatedAt || 0) ? local : cloud;
+    const selected = waypoints.some(w => w.id === latest.activeWaypointId && !w.deleted) ? latest.activeWaypointId : null;
+    return { waypoints, activeWaypointId: selected, activeWaypointUpdatedAt: Math.max(Number(local.activeWaypointUpdatedAt || 0), Number(cloud.activeWaypointUpdatedAt || 0)) };
   }
 
   mergeSnapshots(local, cloud) {
@@ -279,7 +304,8 @@ export class CloudSaveManager {
       unlockedObelisks: this.mergeUniqueStrings(local.unlockedObelisks, cloud.unlockedObelisks)
         .map(Number).filter(Number.isFinite),
       completionDates: this.mergeCompletionDates(local.completionDates, cloud.completionDates),
-      settings: { ...(cloud.settings || {}), ...(local.settings || {}) }
+      settings: { ...(cloud.settings || {}), ...(local.settings || {}) },
+      ...this.mergeWaypointStates(local, cloud)
     };
   }
 
@@ -337,6 +363,9 @@ export class CloudSaveManager {
       completedFeatures: snapshot.completedFeatures || [],
       unlockedObelisks: snapshot.unlockedObelisks || [],
       completionDates: snapshot.completionDates || {},
+      waypoints: snapshot.waypoints || [],
+      activeWaypointId: snapshot.activeWaypointId || null,
+      activeWaypointUpdatedAt: Number(snapshot.activeWaypointUpdatedAt || 0),
       settings: snapshot.settings || {},
       updatedAt: serverTimestamp(),
       clientUpdatedAt: new Date().toISOString()
