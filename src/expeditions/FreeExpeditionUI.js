@@ -12,6 +12,7 @@ const STYLE=[
 '.free-exp-hud{position:fixed;left:18px;bottom:65px;z-index:14;width:min(310px,calc(100vw - 36px));box-sizing:border-box;background:rgba(5,23,31,.94);border:1px solid #4e8178;border-left:3px solid #6bd8b4;border-radius:9px;padding:10px 12px;color:#e5f7f3;font:12px/1.5 system-ui;box-shadow:0 8px 25px #0007}',
 '.free-exp-hud[hidden],.free-exp-shade[hidden],.free-exp-modal[hidden]{display:none!important}',
 ' .free-exp-hud{bottom:300px}',
+'body[data-skin="B"] .free-exp-hud{top:120px;bottom:auto}',
 '.free-exp-head,.free-exp-row{display:flex;gap:8px;align-items:center;justify-content:space-between}',
 '.free-exp-title{font-weight:700;color:#b8eee0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px}',
 '.free-exp-hud button{font-size:11px;padding:6px 7px}.free-exp-hud button:disabled{opacity:.5}',

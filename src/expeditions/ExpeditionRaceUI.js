@@ -4,6 +4,7 @@ const CSS=[
 '.exp-race-hud{position:fixed;left:18px;bottom:65px;z-index:14;width:min(310px,calc(100vw - 36px));box-sizing:border-box;background:rgba(5,20,27,.94);color:#eaf8f2;border:1px solid #5a847f;border-left:3px solid #f0c86b;border-radius:10px;padding:10px 12px;font:12px/1.5 system-ui;pointer-events:auto;box-shadow:0 8px 25px #0009}',
 '.exp-race-hud[hidden],.exp-race-results[hidden],.exp-race-shade[hidden]{display:none!important}',
 ' .exp-race-hud{bottom:300px}',
+'body[data-skin="B"] .exp-race-hud{top:120px;bottom:auto}',
 '.exp-race-hud .race-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px}',
 '.exp-race-hud .race-title{font-weight:bold;color:#f6da9c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 '.exp-race-hud .race-clock{font:800 27px/1.3 Consolas,monospace;color:#f1f6f4}',
