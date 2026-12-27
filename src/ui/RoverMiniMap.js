@@ -1,4 +1,4 @@
-import { formatLatLon, geodeticOffsetMeters } from '../geo/LunarCoordinates.js';
+import { formatLatLon } from '../geo/LunarCoordinates.js';
 import { t } from '../i18n.js';
 
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -17,13 +17,11 @@ function niceDistance(meters) {
 }
 
 export class RoverMiniMap {
-  constructor({ terrain, rover, multiplayer, exploration = null, expeditionRace = null, freeExpedition = null, root }) {
+  constructor({ terrain, rover, multiplayer, exploration = null, root }) {
     this.terrain = terrain;
     this.rover = rover;
     this.multiplayer = multiplayer;
     this.exploration = exploration;
-    this.expeditionRace = expeditionRace;
-    this.freeExpedition = freeExpedition;
     this.root = root;
     this.canvas = root.querySelector('#minimap-canvas');
     this.ctx = this.canvas.getContext('2d', { alpha: true });
@@ -194,92 +192,6 @@ export class RoverMiniMap {
     ctx.restore();
   }
 
-  drawWaypoints(ctx, width, height) {
-    if (!this.exploration || !this.terrain.manifest) return;
-    const activeId = this.exploration.save.activeWaypointId;
-    const roverGeo = this.terrain.geoAt(this.rover.east, this.rover.north);
-    if (!roverGeo) return;
-    const pad = 12;
-    for (const wp of this.exploration.waypoints) {
-      // Great-circle initial bearing and distance, valid across the antimeridian.
-      const delta = geodeticOffsetMeters(roverGeo.lat, roverGeo.lon, wp.lat, wp.lon);
-      if (!Number.isFinite(delta.east) || !Number.isFinite(delta.north)) continue;
-      const x = width / 2 + delta.east * Math.min(width, height) / this.span;
-      const y = height / 2 - delta.north * Math.min(width, height) / this.span;
-      const inside = x >= pad && x <= width-pad && y >= pad && y <= height-pad;
-      if (!inside && wp.id !== activeId) continue;
-      ctx.save();
-      ctx.fillStyle = wp.id === activeId ? '#ffce68' : '#dba45c';
-      ctx.strokeStyle = '#16232b';
-      ctx.lineWidth = 1.5;
-      if (inside) {
-        ctx.beginPath();
-        ctx.arc(x, y, wp.id === activeId ? 5 : 3.5, 0, Math.PI*2);
-        ctx.fill(); ctx.stroke();
-      } else {
-        // Intersect direction ray with inset map rectangle (north-up).
-        const dx = delta.east, dy = -delta.north;
-        const norm = Math.hypot(dx,dy) || 1;
-        const ux = dx/norm, uy = dy/norm;
-        const tx = Math.abs(ux) < 1e-9 ? Infinity :
-          (ux > 0 ? (width/2-pad)/ux : (-width/2+pad)/ux);
-        const ty = Math.abs(uy) < 1e-9 ? Infinity :
-          (uy > 0 ? (height/2-pad)/uy : (-height/2+pad)/uy);
-        const scale = Math.max(0, Math.min(tx,ty));
-        const px = width/2+ux*scale, py=height/2+uy*scale;
-        ctx.translate(px,py);
-        ctx.rotate(Math.atan2(uy,ux)+Math.PI/2);
-        ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(-6,6);ctx.lineTo(6,6);ctx.closePath();
-        ctx.fill();ctx.stroke();
-        ctx.rotate(-(Math.atan2(uy,ux)+Math.PI/2));
-        const bearingDeg = normalizeDegrees(Math.atan2(delta.east,delta.north)*180/Math.PI);
-        const distance = Math.hypot(delta.east,delta.north);
-        const distanceText = distance >= 1000
-          ? (distance / 1000).toFixed(distance >= 100000 ? 0 : 1) + ' km'
-          : Math.round(distance) + ' m';
-        const label = cardinal(bearingDeg) + ' · ' + distanceText;
-        ctx.font = 'bold 10px system-ui,sans-serif';
-        const w = Math.min(width - 10, ctx.measureText(label).width + 10);
-        const labelX = Math.max(3,Math.min(width-w-3,px-w/2))-px;
-        const labelY = Math.max(17,Math.min(height-20,py + (py > height/2 ? -22 : 13)))-py;
-        ctx.fillStyle = 'rgba(8,22,29,.87)';
-        ctx.fillRect(labelX,labelY,w,15);
-        ctx.fillStyle = '#ffe1a2';
-        ctx.textAlign = 'center';
-        ctx.fillText(label,labelX+w/2,labelY+11);
-      }
-      ctx.restore();
-    }
-  }
-
-  drawRaceCheckpoint(ctx, width, height) {
-    const cp=this.freeExpedition?.isActive ? this.freeExpedition.nextObjective : this.expeditionRace?.nextPoint();
-    if (!cp || !this.terrain.manifest) return;
-    const geo=this.terrain.geoAt(this.rover.east,this.rover.north);
-    if (!geo) return;
-    const en=geodeticOffsetMeters(geo.lat,geo.lon,cp.lat,cp.lon);
-    const dx=en.east,dy=-en.north,norm=Math.hypot(dx,dy);
-    if (!Number.isFinite(norm)) return;
-    const scale=Math.min(width,height)/this.span;
-    const x=width/2+dx*scale,y=height/2+dy*scale;
-    const pad=13;
-    const inside=x>=pad&&x<=width-pad&&y>=pad&&y<=height-pad;
-    ctx.save();ctx.fillStyle='#ffdc83';ctx.strokeStyle='#16242c';ctx.lineWidth=2;
-    if(inside){
-      ctx.beginPath();ctx.moveTo(x,y-8);ctx.lineTo(x+7,y);ctx.lineTo(x,y+8);ctx.lineTo(x-7,y);
-      ctx.closePath();ctx.fill();ctx.stroke();
-    }else if(norm>0){
-      const ux=dx/norm,uy=dy/norm;
-      const tx=Math.abs(ux)<1e-10?Infinity:(ux>0?(width/2-pad)/ux:(-width/2+pad)/ux);
-      const ty=Math.abs(uy)<1e-10?Infinity:(uy>0?(height/2-pad)/uy:(-height/2+pad)/uy);
-      const distance=Math.max(0,Math.min(tx,ty));
-      ctx.translate(width/2+ux*distance,height/2+uy*distance);
-      ctx.rotate(Math.atan2(uy,ux)+Math.PI/2);
-      ctx.beginPath();ctx.moveTo(0,-10);ctx.lineTo(-6,5);ctx.lineTo(6,5);ctx.closePath();ctx.fill();ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   drawPeers(ctx, width, height) {
     if (!this.multiplayer) return;
     ctx.fillStyle = '#74bfff';
@@ -357,8 +269,6 @@ export class RoverMiniMap {
     this.drawTrail(ctx, width, height);
     this.drawPOIs(ctx, width, height);
     this.drawObelisk(ctx, width, height);
-    this.drawWaypoints(ctx, width, height);
-    this.drawRaceCheckpoint(ctx, width, height);
     this.drawPeers(ctx, width, height);
     this.drawRover(ctx, width, height);
     this.drawScale(ctx, width, height);

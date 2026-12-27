@@ -343,19 +343,6 @@ export class LunarBrowse {
     document.body.appendChild(this.placeLabelLayer);
     this.lastPlaceLabelUpdate = 0;
     this.routeLine = null;
-    this.expeditionPickMode = false;
-    this.expeditionRoute = null;
-    this.expeditionCanvas = document.createElement('canvas');
-    this.expeditionCanvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:8;display:none';
-    this.expeditionCtx = this.expeditionCanvas.getContext('2d');
-    document.body.appendChild(this.expeditionCanvas);
-    this.waypointMode = false;
-    this.waypointManager = null;
-    this.onWaypointClick = null;
-    this.waypointLayer = document.createElement('div');
-    this.waypointLayer.className = 'browse-waypoint-layer';
-    document.body.appendChild(this.waypointLayer);
-    this.waypointElements = new Map();
     this.featurePopup = document.createElement('div');
     this.featurePopup.className = 'browse-feature-popup';
     this.featurePopup.hidden = true;
@@ -380,28 +367,6 @@ export class LunarBrowse {
       const start = click;
       click = null;
       if (!this.active || this.busy || !start || start.id !== e.pointerId || start.moved) return;
-      if (this.expeditionPickMode || this.waypointMode) {
-        const rect = el.getBoundingClientRect();
-        let geo = null;
-        if (this.localRasterMode && this.localRasterView) {
-          const view = this.localRasterView;
-          const nx = (e.clientX - rect.left) / rect.width;
-          const ny = (e.clientY - rect.top) / rect.height;
-          geo = { lat: Math.max(-90, Math.min(90, view.centerLat + (0.5 - ny) * view.latSpan)),
-            lon: normalizeLon360(view.centerLon + (nx - 0.5) * view.lonSpan) };
-        } else {
-          this.camera.updateMatrixWorld();
-          this.scene.updateMatrixWorld(true);
-          this.raycaster.setFromCamera(new THREE.Vector2(
-            (e.clientX - rect.left) / rect.width * 2 - 1,
-            1 - (e.clientY - rect.top) / rect.height * 2), this.camera);
-          const hit = this.raycaster.intersectObjects(
-            [this.sphere, ...this.polarCaps, ...this.surface.children], false)[0];
-          if (hit) geo = pointGeo(hit.point);
-        }
-        if (geo) { if (this.expeditionPickMode) this.onExpeditionPick?.(geo); else this.onWaypointCreate?.(geo); }
-        return;
-      }
       // On touch devices, label DOM nodes must not steal a finger from
       // OrbitControls. Resolve completed taps against screen-space POI targets.
       if ((this.mobileTouchControls || this.localRasterMode) && this.mapPlacesMode !== 'off') {
@@ -447,131 +412,6 @@ export class LunarBrowse {
     el.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); click = null; });
     addEventListener('blur', () => { pointers.clear(); click = null; });
     this.focus({ lat: 15, lon: 0 });
-  }
-
-  setWaypointManager(manager, onClick, onCreate) {
-    this.waypointManager = manager;
-    this.onWaypointClick = onClick;
-    this.onWaypointCreate = onCreate;
-    this.updateWaypointMarkers();
-  }
-  setExpeditionPickMode(value) {
-    this.expeditionPickMode = !!value;
-    if (value) this.waypointMode = false;
-  }
-  setExpeditionPickHandler(handler) { this.onExpeditionPick = handler; }
-  setExpeditionRoute(route) {
-    this.expeditionRoute = route?.points?.length >= 2 ? route : null;
-    this.updateExpeditionOverlay();
-  }
-  updateExpeditionOverlay() {
-    const canvas = this.expeditionCanvas;
-    const active = this.active && this.expeditionRoute?.points?.length >= 2;
-    canvas.style.display = active ? 'block' : 'none';
-    if (!active) return;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const width = Math.max(1, rect.width), height = Math.max(1, rect.height);
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    const w = Math.round(width*dpr), h = Math.round(height*dpr);
-    if (canvas.width !== w || canvas.height !== h) { canvas.width=w;canvas.height=h; }
-    const ctx=this.expeditionCtx;
-    ctx.setTransform(dpr,0,0,dpr,0,0);
-    ctx.clearRect(0,0,width,height);
-    const projected=this.expeditionRoute.points.map(p=>{
-      let x,y,visible=true;
-      if(this.localRasterMode) {
-        const view=this.localRasterView;
-        if(!view)return {visible:false};
-        let delta=normalizeLon360(p.lon)-view.centerLon;
-        if(delta>180)delta-=360;else if(delta< -180)delta+=360;
-        x=width*(0.5+delta/view.lonSpan);
-        y=height*(0.5-(p.lat-view.centerLat)/view.latSpan);
-      } else {
-        const point=globePoint(p.lat,p.lon,101.6);
-        if(point.dot(this.camera.position.clone().sub(point))<=0)visible=false;
-        const screen=point.project(this.camera);
-        x=(screen.x*0.5+0.5)*width;
-        y=(0.5-screen.y*0.5)*height;
-      }
-      return {x,y,visible:visible&&Number.isFinite(x)&&Number.isFinite(y),type:p.type};
-    });
-    ctx.save();
-    ctx.beginPath();ctx.rect(0,0,width,height);ctx.clip();
-    ctx.lineWidth=2.5;ctx.strokeStyle='rgba(255,204,102,.92)';
-    ctx.setLineDash([7,5]);ctx.beginPath();
-    let previous=null;
-    for(let i=0;i<projected.length;i++){
-      const p=projected[i];
-      if(p.visible&&previous) {
-        const separation=Math.abs(p.x-previous.x);
-        const seam=this.localRasterMode&&separation>width*.8;
-        if(!seam){ctx.moveTo(previous.x,previous.y);ctx.lineTo(p.x,p.y);}
-      }
-      previous=p.visible?p:null;
-    }
-    ctx.stroke();ctx.setLineDash([]);
-    projected.forEach((p,i)=>{
-      if(!p.visible||p.x< -18||p.x>width+18||p.y< -18||p.y>height+18)return;
-      ctx.beginPath();ctx.arc(p.x,p.y,10,0,Math.PI*2);
-      ctx.fillStyle=p.type==='start'?'#349c77':p.type==='finish'?'#cc7b40':
-        p.type==='navigation'?'#749ad7':'#152c36';
-      ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#ffdc8a';ctx.stroke();
-      ctx.fillStyle='#fff';ctx.font='bold 10px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
-      ctx.fillText(p.type==='start'?'S':p.type==='finish'?'F':String(i+1),p.x,p.y);
-    });
-    ctx.restore();
-  }
-  setWaypointMode(value) { this.waypointMode = !!value; if(value)this.expeditionPickMode=false; }
-  updateWaypointMarkers() {
-    if (!this.waypointLayer || !this.waypointManager) return;
-    this.waypointLayer.hidden = !this.active;
-    const waypoints = this.waypointManager.waypoints;
-    const ids = new Set(waypoints.map(w => w.id));
-    for (const [id, button] of this.waypointElements) {
-      if (!ids.has(id)) { button.remove(); this.waypointElements.delete(id); }
-    }
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    for (const wp of waypoints) {
-      let button = this.waypointElements.get(wp.id);
-      if (!button) {
-        button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'browse-waypoint';
-        button.addEventListener('click', event => {
-          event.stopPropagation();
-          this.onWaypointClick?.(wp.id);
-        });
-        this.waypointLayer.appendChild(button);
-        this.waypointElements.set(wp.id, button);
-      }
-      button.textContent = wp.id === this.waypointManager.save.activeWaypointId ? '◆' : '●';
-      button.title = (wp.favorite ? '★ ' : '') + wp.name;
-      button.classList.toggle('favorite', !!wp.favorite);
-      if (!this.active) { button.hidden = true; continue; }
-      let nx, ny;
-      if (this.localRasterMode) {
-        const view = this.localRasterView;
-        if (!view) { button.hidden = true; continue; }
-        let dLon = normalizeLon360(wp.lon) - view.centerLon;
-        if (dLon > 180) dLon -= 360;
-        else if (dLon < -180) dLon += 360;
-        nx = 0.5 + dLon / view.lonSpan;
-        ny = 0.5 - (wp.lat - view.centerLat) / view.latSpan;
-      } else {
-        const world = globePoint(wp.lat, wp.lon, 101.6);
-        if (world.dot(this.camera.position.clone().sub(world)) <= 0) {
-          button.hidden = true; continue;
-        }
-        const projected = world.project(this.camera);
-        nx = projected.x * 0.5 + 0.5;
-        ny = 0.5 - projected.y * 0.5;
-      }
-      button.hidden = nx < 0 || nx > 1 || ny < 0 || ny > 1;
-      if (!button.hidden) {
-        button.style.left = rect.left + nx * rect.width + 'px';
-        button.style.top = rect.top + ny * rect.height + 'px';
-      }
-    }
   }
 
   line(points, color, group = this.grid) {
@@ -1262,8 +1102,6 @@ export class LunarBrowse {
 
   setActive(active) {
     this.active = active;
-    if (this.waypointLayer) this.waypointLayer.hidden = !active;
-    if (!active) this.expeditionCanvas.style.display = 'none';
     this.controls.enabled = active && !this.busy;
     if (!active) {
       this.setLocalRasterMode(false);
@@ -1735,9 +1573,7 @@ export class LunarBrowse {
       this.roverMarker.visible = roverPoint.dot(this.camera.position.clone().sub(roverPoint)) > 0;
     }
     this.updateRoverHud();
-    this.updateWaypointMarkers();
     this.updateLocalRoute();
-    this.updateExpeditionOverlay();
     renderer.render(this.scene, this.camera);
   }
 

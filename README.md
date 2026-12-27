@@ -1,4 +1,4 @@
-# Lunar Sim
+﻿# Lunar Sim
 
 A browser-based lunar simulator built with **Three.js, Vite, and Socket.IO**.
 
@@ -22,7 +22,6 @@ The project renders a real-scale Moon (`1 unit = 1 meter`) from lunar DEM data, 
 - Deterministic local exploration POIs, area completion, and unlockable obelisks
 - Date/time-controlled Sun and Earth directions, Earth phase, NASA Earth textures/cloud layer, and a real bright-star catalog
 - Socket.IO multiplayer state synchronization
-- Lunar Expeditions with saved free-roam routes, ordered terrain survey checkpoints, solo time trials, and expedition reports
 - English, Simplified Chinese, Japanese, and Korean interface with a persisted language preference
 - Optional Debug HUD for terrain-provider, block, LOD, cache, floating-origin, and rover diagnostics
 

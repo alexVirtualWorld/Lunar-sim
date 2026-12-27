@@ -34,11 +34,6 @@
     #browse-panel h1{font-size:20px;margin:0 0 8px}#browse-panel p{margin:9px 0}#browse-panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
     #browse-panel label{display:block}#browse-panel input{box-sizing:border-box;width:130px;background:#111f2c;color:white;border:1px solid #607080;border-radius:5px;padding:7px}
     .browse-search{margin:10px 0;position:relative}.browse-search label{display:block;color:#b9d8d1;font-size:11px;font-weight:700;letter-spacing:.07em}.browse-search input{width:100%!important;margin-top:5px}.browse-search-results{margin-top:5px;max-height:190px;overflow-y:auto;border:1px solid #425a64;border-radius:7px;background:#0b1c24}.browse-search-results[hidden]{display:none}.browse-search-result{display:block;width:100%;padding:7px 9px;text-align:left;border:0;border-bottom:1px solid #263e48;border-radius:0;background:transparent;font-size:12px}.browse-search-result:hover,.browse-search-result:focus{background:#1c4048}.browse-search-result small{display:block;color:#abc4c5;font-size:10px}.browse-search-status{color:#adc8ca;font-size:11px;min-height:15px}
-    .browse-waypoint-layer{position:fixed;inset:0;z-index:9;pointer-events:none}.browse-waypoint{position:fixed;transform:translate(-50%,-60%);width:28px;height:30px;padding:0;color:#ffce68;background:#13232bcf;border:1px solid #ffd27a;border-radius:50% 50% 50% 4px;box-shadow:0 2px 7px #000b;font-size:17px;pointer-events:auto}.browse-waypoint[hidden],.browse-waypoint-layer[hidden]{display:none}.waypoint-tools{border:1px solid #395664;border-radius:8px;padding:8px;margin:9px 0}.waypoint-tools button{padding:5px 8px;font-size:11px}.waypoint-tools button.active{background:#78602f;color:#fff2c0}.waypoint-item{display:flex;align-items:center;gap:5px;margin-top:5px}.waypoint-item span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.waypoint-item button{padding:3px 6px}.waypoint-item.current{color:#ffe09c}.waypoint-item .waypoint-favorite{font-size:19px;color:#ffd277;background:transparent;border:0;padding:2px 4px;line-height:1}.browse-waypoint.favorite{border-color:#ffe9a8;box-shadow:0 0 10px #e6b74e99,0 2px 7px #000b}
-    /* Compact current target in Browse, with a separate scrollable waypoint manager. */
-    .waypoint-tools-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.waypoint-count{font-size:10px;color:#a6c2c0}.waypoint-active-card{margin:7px 0 8px;padding:9px 10px;background:#102127;border:1px solid #38575c;border-radius:8px}.waypoint-active-card #waypoint-active-empty{color:#9fb8b8;font-size:11px}.waypoint-active-name{display:flex;gap:7px;align-items:center;color:#f5e9c9;font-size:12px}.waypoint-active-name strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.waypoint-active-pin,.waypoint-active-star{color:#ffd27a}.waypoint-active-coords{margin-top:3px;color:#b8d1cd;font-size:10px;font-variant-numeric:tabular-nums}.waypoint-active-actions{display:flex;align-items:center;justify-content:space-between;gap:7px;margin-top:7px}.waypoint-active-label{color:#a4f0cf;font-size:9px;font-weight:bold}.waypoint-active-actions button{padding:4px 7px;font-size:10px}.waypoint-primary-actions{display:flex;gap:6px}.waypoint-primary-actions button{flex:1;min-width:0;padding:7px 5px;font-size:11px}.waypoint-tools small{display:block;margin-top:4px}
-    .waypoint-drawer-backdrop{position:fixed;inset:0;z-index:31;background:#0008}.waypoint-drawer{position:fixed;right:0;top:0;bottom:0;width:min(390px,calc(100vw - 30px));z-index:32;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;padding:18px;background:#09171deF;border-left:1px solid #486068;box-shadow:-12px 0 45px #0009;color:#e8f4f1;font-size:12px;pointer-events:auto;overflow:hidden}.waypoint-drawer[hidden],.waypoint-drawer-backdrop[hidden]{display:none}.waypoint-drawer button{font-size:11px;padding:6px 9px}.waypoint-drawer-head{display:flex;align-items:center;justify-content:space-between;font-size:15px}.waypoint-drawer-head button{border:0;background:transparent;font-size:25px;line-height:1;padding:2px 8px}.waypoint-drawer-search{display:flex;gap:9px;align-items:center}.waypoint-drawer-search input{min-width:0;flex:1;padding:9px 10px;background:#13252b;border:1px solid #486269;border-radius:7px;color:#e8f4f1}.waypoint-drawer-search span{color:#abc2c0;font-size:10px;white-space:nowrap}.waypoint-drawer-filters{display:flex;gap:6px}.waypoint-drawer-filters button.is-selected{color:#102a22;background:#9cdec7;border-color:#9cdec7}.waypoint-drawer-list{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:6px}.waypoint-manager-status{color:#a9c3bf;min-height:16px}.waypoint-manager-row{border:1px solid #334e55;border-radius:8px;background:#10232a;padding:9px;display:flex;align-items:flex-start;gap:7px}.waypoint-manager-row.current{border-color:#cbb06d;background:#25302a}.waypoint-manager-info{min-width:0;flex:1}.waypoint-manager-name{display:block;font-size:12px;font-weight:700;overflow-wrap:anywhere}.waypoint-manager-coords{display:block;color:#a8c2c0;font-size:10px}.waypoint-manager-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}.waypoint-manager-actions button{padding:5px 7px;font-size:10px}.waypoint-manager-row .waypoint-favorite{flex:none;font-size:21px;color:#ffd27a;background:transparent;border:0;padding:2px 5px;line-height:1}.waypoint-manager-active{font-size:10px;color:#a6eed0;margin-top:2px}
-    @media(max-width:700px){.waypoint-drawer{top:auto;left:0;right:0;bottom:0;width:100vw;height:min(75dvh,620px);border-left:0;border-top:1px solid #486068;border-radius:14px 14px 0 0;padding:14px}.waypoint-primary-actions button{font-size:10px}}
     #selected-coords{font-size:18px;color:#9fffd6}#browse-message{color:#ffdaa6}#overview-status{color:#acbbca;font-size:11px}
     .browse-rover-link{position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:5;pointer-events:none;overflow:visible}
     .browse-rover-label{position:fixed;z-index:6;pointer-events:none;min-width:190px;padding:9px 11px 8px 13px;background:linear-gradient(135deg,rgba(5,17,22,.94),rgba(8,28,34,.84));border:1px solid rgba(112,255,218,.72);border-left:3px solid #7dffda;border-radius:5px;box-shadow:0 0 18px rgba(69,255,206,.12),0 8px 24px rgba(0,0,0,.38);color:#dffef5;font-family:Consolas,'SFMono-Regular',monospace;text-shadow:0 0 8px rgba(125,255,218,.12)}
@@ -94,29 +89,6 @@
     <div class="map-layer-row"><label class="map-layer-check"><input id="route-visible" type="checkbox" checked> <span data-i18n="map.route">ROUTE</span></label></div>
   </div>
 
-  <div class="waypoint-tools">
-    <div class="waypoint-tools-head">
-      <span class="map-layers-head" data-i18n="waypoint.title">WAYPOINTS</span>
-      <span id="waypoint-total" class="waypoint-count"></span>
-    </div>
-    <div id="waypoint-active-card" class="waypoint-active-card">
-      <div id="waypoint-active-empty" data-i18n="waypoint.noTarget">No active navigation target</div>
-      <div id="waypoint-active-details" hidden>
-        <div class="waypoint-active-name"><span class="waypoint-active-pin">◆</span><strong id="waypoint-active-name"></strong><span id="waypoint-active-favorite" class="waypoint-active-star"></span></div>
-        <div id="waypoint-active-coords" class="waypoint-active-coords"></div>
-        <div class="waypoint-active-actions">
-          <span class="waypoint-active-label" data-i18n="waypoint.navigating">NAVIGATING</span>
-          <button id="waypoint-clear-target" type="button" data-i18n="waypoint.stop">STOP NAVIGATION</button>
-        </div>
-      </div>
-    </div>
-    <div class="waypoint-primary-actions">
-      <button id="waypoint-add-mode" type="button" aria-pressed="false" data-i18n="waypoint.add">ADD MARKER</button>
-      <button id="waypoint-manage-open" type="button" data-i18n="waypoint.manage">MANAGE MARKERS</button>
-    </div>
-    <small id="waypoint-status" role="status"></small>
-    <div class="waypoint-primary-actions" style="margin-top:7px"><button id="expedition-open" type="button" style="width:100%">Lunar Expeditions · 月球远征</button></div>
-  </div>
   <div class="browse-search">
     <label for="browse-place-search" data-i18n="browse.searchLabel">SEARCH LUNAR PLACES</label>
     <input id="browse-place-search" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="browse.searchHint" placeholder="Search crater, mare, mountain...">
@@ -136,24 +108,6 @@
   <p class="muted" data-i18n="browse.shortHelp">B: Browse / Drive · Esc: Return</p>
   <div id="overview-status">Loading lunar terrain…</div>
 </section>
-
-<div id="waypoint-drawer-backdrop" class="waypoint-drawer-backdrop" hidden></div>
-<aside id="waypoint-drawer" class="waypoint-drawer" aria-label="Waypoint manager" aria-modal="true" role="dialog" tabindex="-1" hidden>
-  <div class="waypoint-drawer-head">
-    <strong data-i18n="waypoint.manager">MY WAYPOINTS</strong>
-    <button id="waypoint-manage-close" type="button" data-i18n-title="waypoint.close" aria-label="Close waypoint manager">×</button>
-  </div>
-  <div class="waypoint-drawer-search">
-    <input id="waypoint-filter-query" type="search" autocomplete="off" data-i18n-placeholder="waypoint.search" placeholder="Search saved markers">
-    <span id="waypoint-filter-count"></span>
-  </div>
-  <div class="waypoint-drawer-filters" role="group" aria-label="Waypoint filters">
-    <button id="waypoint-filter-all" type="button" class="is-selected" aria-pressed="true" data-i18n="waypoint.all">ALL</button>
-    <button id="waypoint-filter-favorites" type="button" aria-pressed="false" data-i18n="waypoint.favorites">FAVORITES</button>
-  </div>
-  <div id="waypoint-list" class="waypoint-drawer-list"></div>
-  <div id="waypoint-manager-status" class="waypoint-manager-status" role="status"></div>
-</aside>
 
 <div id="hud" hidden>
   <div class="top"><span class="badge" data-i18n="brand">LUNAR SIM</span></div>
